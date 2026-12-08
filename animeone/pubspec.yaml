@@ -51,12 +51,12 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.3
   msix: ^3.16.8
 
-# Windows app icon, generated from the Android launcher icon (192x192):
+# Windows app icon, generated from the new Android logo:
 #   dart run flutter_launcher_icons
 flutter_launcher_icons:
   windows:
     generate: true
-    image_path: "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+    image_path: "windows/runner/resources/app_icon.png"
     icon_size: 256
 
 # Windows MSIX packaging:

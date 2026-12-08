@@ -7,9 +7,14 @@ class ErrorButton extends StatelessWidget {
   ErrorButton({
     super.key,
     this.msg,
+    this.showFix = true,
   });
 
   final String? msg;
+
+  /// Whether to offer the Cloudflare/WebView "auto fix" button. Disable it
+  /// for genuine empty results (e.g. a search that found nothing).
+  final bool showFix;
   final global = GlobalData();
 
   @override
@@ -31,16 +36,19 @@ class ErrorButton extends StatelessWidget {
   }
 
   Widget renderFixButton(BuildContext context) {
-    if (GlobalData.requestCookieLink?.isNotEmpty ?? false) {
-      return ElevatedButton(
-        onPressed: () {
-          final one = AnimeOne();
-          one.bypassWebsiteCheck(context);
-        },
-        child: Text(AppLocalizations.of(context)!.autoFix),
-      );
-    } else {
-      return Container();
-    }
+    if (!showFix) return const SizedBox.shrink();
+    // Always offer the fix. A Cloudflare challenge can come back as HTTP 200,
+    // in which case parsing fails before requestCookieLink is recorded - that
+    // used to leave desktop users with no way to open the verification window.
+    return ElevatedButton(
+      onPressed: () {
+        if (GlobalData.requestCookieLink?.isEmpty ?? true) {
+          GlobalData.requestCookieLink = GlobalData.domain;
+        }
+        final one = AnimeOne();
+        one.bypassWebsiteCheck(context);
+      },
+      child: Text(AppLocalizations.of(context)!.autoFix),
+    );
   }
 }

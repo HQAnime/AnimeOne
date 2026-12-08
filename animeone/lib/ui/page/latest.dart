@@ -1,3 +1,4 @@
+import 'package:animeone/core/ApiService.dart';
 import 'package:animeone/core/GlobalData.dart';
 import 'package:animeone/core/anime/AnimeRecent.dart';
 import 'package:animeone/l10n/app_localizations.dart';
@@ -135,7 +136,7 @@ class _LatestState extends State<Latest> {
       return const CircularProgressIndicator();
     } else if (list.isEmpty) {
       // If somehow we cannot get recent anime
-      return ErrorButton();
+      return ErrorButton(msg: ApiService.lastError);
     } else {
       return SafeArea(
         child: FocusTraversalGroup(

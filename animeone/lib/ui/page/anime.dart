@@ -45,6 +45,10 @@ class _AnimeState extends State<Anime> {
   // Catch error messages
   String hasError = '';
 
+  /// True when the page request itself failed (404/Cloudflare), as opposed to
+  /// a successful request with no matching entries.
+  bool loadFailed = false;
+
   String title = '';
   late AnimePageParser parser;
   List<AnimeEntry> entries = [];
@@ -91,6 +95,7 @@ class _AnimeState extends State<Anime> {
       if (d == null) {
         // Stop loading more data
         hasMoreData = false;
+        loadFailed = true;
 
         setState(() {
           canLoadMore = true;
@@ -186,7 +191,10 @@ class _AnimeState extends State<Anime> {
   /// Render differently with different number of elements
   Widget renderBody() {
     if (entries.isEmpty) {
-      return ErrorButton(msg: AppLocalizations.of(context)!.nothingFound);
+      return ErrorButton(
+        msg: AppLocalizations.of(context)!.nothingFound,
+        showFix: loadFailed,
+      );
     } else if (entries.length == 1) {
       return LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {

@@ -41,7 +41,12 @@ struct WebviewContext {
 };
 
 // Diagnostic log next to the executable so it is easy to find.
+// Compiled out of release builds: the log used to contain the Cloudflare
+// cookie (a credential), so never ship it in a distributed bundle.
 void Log(const std::string& msg) {
+#ifdef NDEBUG
+  (void)msg;
+#else
   wchar_t path[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, path, MAX_PATH);
   std::wstring log_path(path);
@@ -52,6 +57,59 @@ void Log(const std::string& msg) {
   log_path += L"animeone_cookie_debug.log";
   std::ofstream log(log_path, std::ios::app);
   log << msg << "\n";
+#endif
+}
+
+// Checks the Edge WebView2 Runtime registry entries. Windows Sandbox and
+// fresh Windows installs often do not have the runtime, in which case the
+// webview library can block for a long time trying to create an environment.
+// This mirrors the webview library's own lookup: it reads the EBWebView path
+// from ClientState (32-bit registry view) and then loads
+// <path>\EBWebView\<arch>\EmbeddedBrowserWebView.dll. Checking only the
+// "Clients" key is not enough: it can exist while the runtime files do not,
+// which makes webview_create hang forever.
+bool HasWebView2Runtime() {
+  static constexpr wchar_t kClientId[] =
+      L"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+  static constexpr wchar_t kClientState[] =
+      L"SOFTWARE\\Microsoft\\EdgeUpdate\\ClientState\\";
+#if defined(_M_X64) || defined(__x86_64__)
+  static constexpr wchar_t kArch[] = L"x64";
+#elif defined(_M_ARM64) || defined(__aarch64__)
+  static constexpr wchar_t kArch[] = L"arm64";
+#else
+  static constexpr wchar_t kArch[] = L"x86";
+#endif
+  const HKEY hives[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+  for (const HKEY hive : hives) {
+    std::wstring path = std::wstring(kClientState) + kClientId;
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(hive, path.c_str(), 0, KEY_READ | KEY_WOW64_32KEY,
+                      &key) != ERROR_SUCCESS) {
+      continue;
+    }
+    wchar_t dir[1024] = {};
+    DWORD size = sizeof(dir);
+    DWORD type = 0;
+    const auto result = RegQueryValueExW(
+        key, L"EBWebView", nullptr, &type, reinterpret_cast<LPBYTE>(dir),
+        &size);
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS || dir[0] == L'\0') {
+      continue;
+    }
+    std::wstring dll = dir;
+    if (dll.back() != L'\\' && dll.back() != L'/') {
+      dll += L'\\';
+    }
+    dll += L"EBWebView\\";
+    dll += kArch;
+    dll += L"\\EmbeddedBrowserWebView.dll";
+    if (GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::wstring ToWide(const std::string& s) {
@@ -181,7 +239,10 @@ struct CookieListHandler : public ICoreWebView2GetCookiesCompletedHandler {
 
     if (cookie.find("cf_clearance") != std::string::npos ||
         ctx->attempts >= ctx->max_attempts) {
-      Log("poll finished, cookie=" + cookie);
+      // Never log the cookie itself: it contains the cf_clearance credential.
+      Log(cookie.find("cf_clearance") != std::string::npos
+              ? "poll finished, cf_clearance found"
+              : "poll finished, timed out");
       ctx->blob = UrlEncode(cookie) + "|" + UrlEncode(FetchUserAgent(ctx->w));
       DeliverResult(ctx);
     } else {
@@ -267,19 +328,27 @@ void RunWebview(WebviewContext* ctx) {
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   ctx->w = webview_create(0, nullptr);
   Log(ctx->w != nullptr ? "webview created" : "webview create FAILED");
-  if (ctx->w != nullptr) {
-    webview_set_title(
-        ctx->w, "AnimeOne - Cloudflare verification (click the checkbox if shown)");
-    webview_set_size(ctx->w, 480, 640, WEBVIEW_HINT_NONE);
-    // Navigation happens after the cookie jar is cleared (see the first
-    // poll step), so the site re-issues a fresh cf_clearance.
-    // Start the cookie polling once the webview event loop is running.
-    webview_dispatch(ctx->w, PollCookieStep, ctx);
-    webview_run(ctx->w);
-    Log("webview run returned");
-    webview_destroy(ctx->w);
-    Log("webview destroyed");
+  if (ctx->w == nullptr) {
+    // Return a marker so the UI can explain that the runtime is missing
+    // instead of silently doing nothing.
+    ctx->blob = "__webview2_failed__";
+    ::CoUninitialize();
+    ::PostMessage(ctx->host, animeone::kCookieResultMessage,
+                  reinterpret_cast<WPARAM>(ctx), 0);
+    return;
   }
+  webview_set_title(
+      ctx->w, "AnimeOne - Cloudflare verification (click the checkbox if shown)");
+  webview_set_size(ctx->w, 480, 640, WEBVIEW_HINT_NONE);
+  // Navigation happens after the cookie jar is cleared (see the first
+  // poll step), so the site re-issues a fresh cf_clearance.
+  // Start the cookie polling once the webview event loop is running.
+  webview_dispatch(ctx->w, PollCookieStep, ctx);
+  webview_run(ctx->w);
+  Log("webview run returned");
+  webview_destroy(ctx->w);
+  Log("webview destroyed");
+  ctx->w = nullptr;
   ::CoUninitialize();
 
   // Hand the collected blob back to the platform thread.
@@ -325,6 +394,14 @@ void CookieBridge::Register(flutter::FlutterEngine* engine, HWND host_window) {
           ctx->link = "https://anime1.me/";
         }
         Log("getAnimeOneCookie link=" + ctx->link);
+
+        if (!HasWebView2Runtime()) {
+          Log("WebView2 runtime not found");
+          result->Success(
+              EncodableList{EncodableValue("__webview2_missing__")});
+          delete ctx;
+          return;
+        }
 
         std::thread(RunWebview, ctx).detach();
       });

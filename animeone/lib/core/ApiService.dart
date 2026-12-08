@@ -9,6 +9,11 @@ import 'package:logging/logging.dart';
 
 class ApiService {
   final _logger = Logger('ApiService');
+
+  /// Last transport/HTTP failure, surfaced on the error page so sandbox or
+  /// network problems can be diagnosed instead of showing a bare "404".
+  static String? lastError;
+
   final String _baseLink;
   late final String _cookie;
   late final String _userAgent;
@@ -47,6 +52,7 @@ class ApiService {
           .get(Uri.parse(target), headers: {..._defaultHeader, ...?headers})
           .timeout(const Duration(seconds: 10));
     } catch (e, s) {
+      lastError = e.toString();
       _logger.shout(s);
       return null;
     }
@@ -68,6 +74,7 @@ class ApiService {
           )
           .timeout(const Duration(seconds: 10));
     } catch (e, s) {
+      lastError = e.toString();
       _logger.shout(s);
       return null;
     }
@@ -97,9 +104,12 @@ class ApiService {
   Document? handleResponse(http.Response? response) {
     if (response == null) return null;
     if (response.statusCode == 200) {
+      lastError = null;
       final encoded = const Utf8Encoder().convert(response.body);
       return parse(encoded);
     }
+    lastError =
+        'HTTP ${response.statusCode} for $_baseLink\n${response.reasonPhrase ?? ''}';
     // Cloudflare answers blocked requests with 403/404/429/503. Remember
     // which page needs a bypass so the fix button can be offered.
     if (response.statusCode == 403 ||
